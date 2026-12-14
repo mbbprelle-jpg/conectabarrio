@@ -171,6 +171,135 @@ class CensoFamiliar extends Model {
         return $this->db->resultSet();
     }
 
+    public function ensureCorreoLog(): void {
+        $this->db->exec("CREATE TABLE IF NOT EXISTS censo_correo_envios (
+            id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+            junta_id INT NOT NULL,
+            usuario_id INT NULL,
+            tipo VARCHAR(20) NOT NULL,
+            asunto VARCHAR(180) NOT NULL,
+            aceptados INT UNSIGNED NOT NULL DEFAULT 0,
+            fallidos INT UNSIGNED NOT NULL DEFAULT 0,
+            created_at DATETIME NOT NULL,
+            KEY idx_censo_correo_junta (junta_id, id)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
+        $this->db->exec("CREATE TABLE IF NOT EXISTS censo_correo_destinatarios (
+            id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+            envio_id INT UNSIGNED NOT NULL,
+            registro_id INT UNSIGNED NULL,
+            nombre VARCHAR(180) NOT NULL DEFAULT '',
+            rut VARCHAR(12) NOT NULL DEFAULT '',
+            email VARCHAR(180) NOT NULL,
+            estado VARCHAR(20) NOT NULL,
+            error VARCHAR(500) NULL,
+            KEY idx_censo_correo_dest_envio (envio_id),
+            KEY idx_censo_correo_dest_reg (registro_id)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
+    }
+
+    /**
+     * @param array<int, array{registro_id?: int|null, nombre?: string, rut?: string, email: string, estado: string, error?: string}> $destinatarios
+     */
+    public function registrarEnvioCorreo(int $juntaId, int $usuarioId, string $tipo, string $asunto, array $destinatarios): int {
+        $this->ensureCorreoLog();
+        $aceptados = 0;
+        $fallidos = 0;
+        foreach ($destinatarios as $d) {
+            if (($d['estado'] ?? '') === 'aceptado') {
+                $aceptados++;
+            } else {
+                $fallidos++;
+            }
+        }
+        $this->db->query("INSERT INTO censo_correo_envios
+            (junta_id, usuario_id, tipo, asunto, aceptados, fallidos, created_at)
+            VALUES (:junta_id, :usuario_id, :tipo, :asunto, :aceptados, :fallidos, :created_at)");
+        $this->db->bind(':junta_id', $juntaId);
+        $this->db->bind(':usuario_id', $usuarioId > 0 ? $usuarioId : null);
+        $this->db->bind(':tipo', $tipo === 'prueba' ? 'prueba' : 'inscritos');
+        $this->db->bind(':asunto', mb_substr($asunto, 0, 180));
+        $this->db->bind(':aceptados', $aceptados);
+        $this->db->bind(':fallidos', $fallidos);
+        $this->db->bind(':created_at', date('Y-m-d H:i:s'));
+        if (!$this->db->execute()) {
+            return 0;
+        }
+        $envioId = (int)$this->db->lastInsertId();
+        if ($envioId <= 0) {
+            return 0;
+        }
+        foreach ($destinatarios as $d) {
+            $this->db->query("INSERT INTO censo_correo_destinatarios
+                (envio_id, registro_id, nombre, rut, email, estado, error)
+                VALUES (:envio_id, :registro_id, :nombre, :rut, :email, :estado, :error)");
+            $this->db->bind(':envio_id', $envioId);
+            $reg = (int)($d['registro_id'] ?? 0);
+            $this->db->bind(':registro_id', $reg > 0 ? $reg : null);
+            $this->db->bind(':nombre', mb_substr((string)($d['nombre'] ?? ''), 0, 180));
+            $this->db->bind(':rut', mb_substr((string)($d['rut'] ?? ''), 0, 12));
+            $this->db->bind(':email', mb_substr((string)($d['email'] ?? ''), 0, 180));
+            $this->db->bind(':estado', ($d['estado'] ?? '') === 'aceptado' ? 'aceptado' : 'error');
+            $err = trim((string)($d['error'] ?? ''));
+            $this->db->bind(':error', $err !== '' ? mb_substr($err, 0, 500) : null);
+            $this->db->execute();
+        }
+        return $envioId;
+    }
+
+    public function listEnviosCorreo(int $juntaId): array {
+        $this->ensureCorreoLog();
+        $this->db->query("SELECT * FROM censo_correo_envios
+            WHERE junta_id = :junta_id
+            ORDER BY id DESC
+            LIMIT 30");
+        $this->db->bind(':junta_id', $juntaId);
+        return $this->db->resultSet();
+    }
+
+    public function getEnvioCorreo(int $juntaId, int $envioId): ?object {
+        $this->ensureCorreoLog();
+        $this->db->query("SELECT * FROM censo_correo_envios WHERE id = :id AND junta_id = :junta_id LIMIT 1");
+        $this->db->bind(':id', $envioId);
+        $this->db->bind(':junta_id', $juntaId);
+        $row = $this->db->single();
+        return $row ?: null;
+    }
+
+    public function listDestinatariosEnvio(int $envioId): array {
+        $this->ensureCorreoLog();
+        $this->db->query("SELECT * FROM censo_correo_destinatarios
+            WHERE envio_id = :id
+            ORDER BY estado ASC, nombre ASC, id ASC");
+        $this->db->bind(':id', $envioId);
+        return $this->db->resultSet();
+    }
+
+    /**
+     * Último envío a inscritos por registro (no incluye las pruebas).
+     * @return array<int, object>
+     */
+    public function ultimoEnvioPorRegistro(int $juntaId): array {
+        $this->ensureCorreoLog();
+        $this->db->query("SELECT d.registro_id, d.estado, d.email, d.error, e.created_at, e.id AS envio_id
+            FROM censo_correo_destinatarios d
+            INNER JOIN censo_correo_envios e ON e.id = d.envio_id
+            INNER JOIN (
+                SELECT d2.registro_id, MAX(d2.id) AS max_id
+                FROM censo_correo_destinatarios d2
+                INNER JOIN censo_correo_envios e2 ON e2.id = d2.envio_id
+                WHERE e2.junta_id = :junta_id
+                  AND e2.tipo = 'inscritos'
+                  AND d2.registro_id IS NOT NULL
+                GROUP BY d2.registro_id
+            ) ult ON ult.max_id = d.id");
+        $this->db->bind(':junta_id', $juntaId);
+        $map = [];
+        foreach ($this->db->resultSet() as $row) {
+            $map[(int)$row->registro_id] = $row;
+        }
+        return $map;
+    }
+
     public function listByJunta(int $juntaId): array {
         $this->db->query("SELECT r.*, c.nombre AS calle_nombre
             FROM censo_registros r

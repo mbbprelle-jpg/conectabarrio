@@ -2539,12 +2539,22 @@ class AdminController extends Controller {
                     return;
                 }
                 $envio = Mailer::send($para, $asunto, $html);
-                if (!empty($envio['ok'])) {
+                $okPrueba = !empty($envio['ok']);
+                $idRegistro = $censoModel->registrarEnvioCorreo($juntaId, (int)($_SESSION['user_id'] ?? 0), 'prueba', $asunto, [[
+                    'nombre' => 'Correo de prueba',
+                    'email' => $para,
+                    'estado' => $okPrueba ? 'aceptado' : 'error',
+                    'error' => $okPrueba ? '' : (string)($envio['error'] ?? 'error SMTP'),
+                ]]);
+                if ($okPrueba) {
                     $_SESSION['success_msg'] = 'Correo de prueba enviado a ' . $para . '. Los inscritos no recibieron este mensaje.';
                 } else {
                     $_SESSION['error_msg'] = 'No se pudo enviar la prueba: ' . ($envio['error'] ?? 'error SMTP');
                 }
-                $this->redirect('/admin/censo_familiar_correo');
+                if ($idRegistro <= 0) {
+                    $_SESSION['error_msg'] = trim(($_SESSION['error_msg'] ?? '') . ' No se pudo guardar el registro del envío.');
+                }
+                $this->redirect('/admin/censo_familiar_correo' . ($idRegistro > 0 ? '?envio=' . $idRegistro : ''));
                 return;
             }
 
@@ -2559,7 +2569,7 @@ class AdminController extends Controller {
                 $ids = [];
             }
             $correos = [];
-            $personas = 0;
+            $seleccion = [];
             foreach ($ids as $id) {
                 $id = (int)$id;
                 if (!isset($porId[$id])) {
@@ -2569,8 +2579,9 @@ class AdminController extends Controller {
                 if (!filter_var($email, FILTER_VALIDATE_EMAIL)) {
                     continue;
                 }
-                $personas++;
-                $correos[mb_strtolower($email, 'UTF-8')] = $email;
+                $clave = mb_strtolower($email, 'UTF-8');
+                $correos[$clave] = $email;
+                $seleccion[] = $porId[$id];
             }
             if ($correos === []) {
                 $_SESSION['error_msg'] = 'Seleccione al menos una persona con correo.';
@@ -2579,18 +2590,43 @@ class AdminController extends Controller {
             }
 
             $envio = Mailer::sendOculto($asunto, $html, array_values($correos));
+            $resultados = $envio['resultados'] ?? [];
+            $destinatarios = [];
+            foreach ($seleccion as $fila) {
+                $clave = mb_strtolower(trim((string)$fila->email), 'UTF-8');
+                $res = $resultados[$clave] ?? ['ok' => false, 'error' => (string)($envio['error'] ?? 'Sin respuesta del servidor')];
+                $destinatarios[] = [
+                    'registro_id' => (int)$fila->id,
+                    'nombre' => (string)$fila->nombre,
+                    'rut' => (string)$fila->rut,
+                    'email' => (string)$fila->email,
+                    'estado' => !empty($res['ok']) ? 'aceptado' : 'error',
+                    'error' => (string)($res['error'] ?? ''),
+                ];
+            }
+            $idRegistro = $censoModel->registrarEnvioCorreo(
+                $juntaId,
+                (int)($_SESSION['user_id'] ?? 0),
+                'inscritos',
+                $asunto,
+                $destinatarios
+            );
             $enviados = (int)($envio['enviados'] ?? 0);
+            $personas = count($seleccion);
             if ($enviados > 0) {
-                $_SESSION['success_msg'] = 'Aviso enviado a ' . $enviados . ' correo' . ($enviados === 1 ? '' : 's')
-                    . ' (' . $personas . ' persona' . ($personas === 1 ? '' : 's') . ' seleccionada' . ($personas === 1 ? '' : 's') . '). '
-                    . 'Cada destinatario recibe el mensaje sin ver a los demás.';
+                $_SESSION['success_msg'] = 'El servidor de correo aceptó ' . $enviados . ' correo' . ($enviados === 1 ? '' : 's')
+                    . ' (' . $personas . ' persona' . ($personas === 1 ? '' : 's') . '). '
+                    . 'Quedó el detalle de a quién se envió.';
                 if (!empty($envio['error'])) {
                     $_SESSION['success_msg'] .= ' Una parte no salió: ' . $envio['error'];
                 }
             } else {
-                $_SESSION['error_msg'] = 'No se pudo enviar: ' . ($envio['error'] ?? 'error SMTP');
+                $_SESSION['error_msg'] = 'No se pudo enviar: ' . ($envio['error'] ?? 'error SMTP') . ' El intento quedó registrado.';
             }
-            $this->redirect('/admin/censo_familiar_correo');
+            if ($idRegistro <= 0) {
+                $_SESSION['error_msg'] = trim((string)($_SESSION['error_msg'] ?? 'El aviso se procesó, pero no se pudo guardar el registro.'));
+            }
+            $this->redirect('/admin/censo_familiar_correo' . ($idRegistro > 0 ? '?envio=' . $idRegistro : ''));
             return;
         }
 
@@ -2601,11 +2637,21 @@ class AdminController extends Controller {
             }
         }
 
+        $envios = $censoModel->listEnviosCorreo($juntaId);
+        $ultimoPorRegistro = $censoModel->ultimoEnvioPorRegistro($juntaId);
+        $envioId = (int)($_GET['envio'] ?? 0);
+        $envioDetalle = $envioId > 0 ? $censoModel->getEnvioCorreo($juntaId, $envioId) : null;
+        $envioDestinatarios = $envioDetalle ? $censoModel->listDestinatariosEnvio($envioId) : [];
+
         $data = array_merge([
             'junta' => $junta,
             'filas' => $filas,
             'total' => count($filas),
             'con_correo' => $conCorreo,
+            'envios' => $envios,
+            'ultimo_por_registro' => $ultimoPorRegistro,
+            'envio_detalle' => $envioDetalle,
+            'envio_destinatarios' => $envioDestinatarios,
             'asunto' => $asunto,
             'cuerpo' => $cuerpo,
             'prueba_para' => (string)($_SESSION['user_email'] ?? ''),

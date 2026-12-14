@@ -72,7 +72,7 @@ class Mailer
      * Un solo envío: el destinatario visible es el remitente y el resto va en copia oculta.
      *
      * @param string[] $ocultos
-     * @return array{ok: bool, error?: string, enviados?: int}
+     * @return array{ok: bool, error?: string, enviados?: int, resultados?: array<string, array{ok: bool, error?: string}>}
      */
     public static function sendOculto(string $subject, string $htmlBody, array $ocultos): array
     {
@@ -93,6 +93,7 @@ class Mailer
 
         $enviados = 0;
         $ultimoError = '';
+        $resultados = [];
         foreach (array_chunk($destinos, 40) as $grupo) {
             $mail = new PHPMailer(true);
             try {
@@ -124,14 +125,25 @@ class Mailer
                 $mail->AltBody = trim(html_entity_decode(strip_tags(str_replace(['<br>', '<br/>', '<br />'], "\n", $htmlBody)), ENT_QUOTES, 'UTF-8'));
                 $mail->send();
                 $enviados += count($grupo);
+                foreach ($grupo as $correo) {
+                    $resultados[mb_strtolower($correo, 'UTF-8')] = ['ok' => true];
+                }
             } catch (MailerException $e) {
                 $ultimoError = $mail->ErrorInfo ?: $e->getMessage();
+                foreach ($grupo as $correo) {
+                    $resultados[mb_strtolower($correo, 'UTF-8')] = ['ok' => false, 'error' => $ultimoError];
+                }
             }
         }
         if ($enviados === 0) {
-            return ['ok' => false, 'error' => $ultimoError !== '' ? $ultimoError : 'No se pudo enviar.'];
+            return [
+                'ok' => false,
+                'error' => $ultimoError !== '' ? $ultimoError : 'No se pudo enviar.',
+                'enviados' => 0,
+                'resultados' => $resultados,
+            ];
         }
-        $out = ['ok' => true, 'enviados' => $enviados];
+        $out = ['ok' => true, 'enviados' => $enviados, 'resultados' => $resultados];
         if ($ultimoError !== '') {
             $out['error'] = $ultimoError;
         }

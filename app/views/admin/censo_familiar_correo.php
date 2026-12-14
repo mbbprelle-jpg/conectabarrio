@@ -34,9 +34,93 @@ $junta = $data['junta'] ?? null;
     <p style="margin:0; font-size:0.9rem;">
         El formulario de Navidad pidió RUT y teléfono, no correo. Aquí se usa el correo de la ficha del socio con el mismo RUT.
         El aviso sale en un solo envío y cada persona lo recibe en copia oculta: no ve a los demás destinatarios.
+        Cada envío queda registrado con el nombre, el RUT, el correo y si el servidor lo aceptó.
+        Eso confirma que el mensaje salió; no confirma que la persona lo haya abierto ni que no haya caído en spam.
     </p>
     <?php if (empty($data['smtp_ok'])): ?>
         <p style="margin:0.75rem 0 0; color:#fbbf24;">El servidor no tiene correo configurado. Puede revisar el texto, pero el envío no saldrá hasta que SMTP esté activo.</p>
+    <?php endif; ?>
+</div>
+
+<?php
+$envios = $data['envios'] ?? [];
+$envioDetalle = $data['envio_detalle'] ?? null;
+$envioDestinatarios = $data['envio_destinatarios'] ?? [];
+$ultimoPorRegistro = $data['ultimo_por_registro'] ?? [];
+$fmtFecha = static function ($dt): string {
+    $ts = strtotime((string)$dt);
+    return $ts ? date('d/m/Y H:i', $ts) : (string)$dt;
+};
+?>
+
+<div class="card card-primary" style="margin-bottom:1rem;" id="registro-envios">
+    <h3 style="font-family:var(--font-heading); font-size:1.05rem; margin:0 0 0.75rem;">Envíos registrados</h3>
+    <?php if ($envios === []): ?>
+        <p style="margin:0; color:var(--text-muted);">Todavía no hay envíos. La prueba y el envío a inscritos quedan guardados aquí.</p>
+    <?php else: ?>
+        <div style="overflow:auto;">
+            <table class="table" style="margin:0;">
+                <thead>
+                    <tr>
+                        <th>Fecha</th>
+                        <th>Tipo</th>
+                        <th>Asunto</th>
+                        <th>Aceptados</th>
+                        <th>No salieron</th>
+                        <th></th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <?php foreach ($envios as $envio): ?>
+                        <tr>
+                            <td><?php echo htmlspecialchars($fmtFecha($envio->created_at ?? '')); ?></td>
+                            <td><?php echo ($envio->tipo ?? '') === 'prueba' ? 'Prueba' : 'Inscritos'; ?></td>
+                            <td><?php echo htmlspecialchars((string)($envio->asunto ?? '')); ?></td>
+                            <td><?php echo (int)($envio->aceptados ?? 0); ?></td>
+                            <td><?php echo (int)($envio->fallidos ?? 0); ?></td>
+                            <td>
+                                <a href="<?php echo URLROOT; ?>/admin/censo_familiar_correo?envio=<?php echo (int)$envio->id; ?>#registro-envios">Ver destinatarios</a>
+                            </td>
+                        </tr>
+                    <?php endforeach; ?>
+                </tbody>
+            </table>
+        </div>
+    <?php endif; ?>
+
+    <?php if ($envioDetalle): ?>
+        <h4 style="margin:1rem 0 0.5rem; font-size:0.95rem;">
+            Destinatarios del envío del <?php echo htmlspecialchars($fmtFecha($envioDetalle->created_at ?? '')); ?>
+            (<?php echo ($envioDetalle->tipo ?? '') === 'prueba' ? 'prueba' : 'inscritos'; ?>)
+        </h4>
+        <div style="overflow:auto;">
+            <table class="table" style="margin:0;">
+                <thead>
+                    <tr>
+                        <th>Nombre</th>
+                        <th>RUT</th>
+                        <th>Correo</th>
+                        <th>Resultado</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <?php foreach ($envioDestinatarios as $dest): ?>
+                        <tr>
+                            <td><?php echo htmlspecialchars((string)($dest->nombre ?? '')); ?></td>
+                            <td><?php echo htmlspecialchars((string)($dest->rut ?? '')); ?></td>
+                            <td><?php echo htmlspecialchars((string)($dest->email ?? '')); ?></td>
+                            <td>
+                                <?php if (($dest->estado ?? '') === 'aceptado'): ?>
+                                    Aceptado por el servidor
+                                <?php else: ?>
+                                    No salió<?php if (!empty($dest->error)): ?>: <?php echo htmlspecialchars((string)$dest->error); ?><?php endif; ?>
+                                <?php endif; ?>
+                            </td>
+                        </tr>
+                    <?php endforeach; ?>
+                </tbody>
+            </table>
+        </div>
     <?php endif; ?>
 </div>
 
@@ -96,18 +180,21 @@ $junta = $data['junta'] ?? null;
                             <th>RUT</th>
                             <th>Correo</th>
                             <th>Teléfono</th>
+                            <th>Último envío</th>
                         </tr>
                     </thead>
                     <tbody>
                         <?php foreach ($filas as $fila):
                             $email = trim((string)($fila->email ?? ''));
                             $tiene = filter_var($email, FILTER_VALIDATE_EMAIL) !== false;
+                            $ultimo = $ultimoPorRegistro[(int)$fila->id] ?? null;
+                            $yaAceptado = $ultimo && (($ultimo->estado ?? '') === 'aceptado');
                             $buscar = mb_strtolower(trim((string)$fila->nombre . ' ' . (string)$fila->rut . ' ' . $email), 'UTF-8');
                         ?>
                             <tr data-buscar="<?php echo htmlspecialchars($buscar); ?>">
                                 <td>
                                     <?php if ($tiene): ?>
-                                        <input type="checkbox" class="chk-correo" name="ids[]" value="<?php echo (int)$fila->id; ?>" checked>
+                                        <input type="checkbox" class="chk-correo" name="ids[]" value="<?php echo (int)$fila->id; ?>" <?php echo $yaAceptado ? '' : 'checked'; ?>>
                                     <?php endif; ?>
                                 </td>
                                 <td><?php echo htmlspecialchars((string)$fila->nombre); ?></td>
@@ -120,6 +207,15 @@ $junta = $data['junta'] ?? null;
                                     <?php endif; ?>
                                 </td>
                                 <td><?php echo htmlspecialchars((string)$fila->telefono); ?></td>
+                                <td>
+                                    <?php if (!$ultimo): ?>
+                                        <span style="color:var(--text-muted);">Aún no</span>
+                                    <?php elseif (($ultimo->estado ?? '') === 'aceptado'): ?>
+                                        Aceptado · <?php echo htmlspecialchars($fmtFecha($ultimo->created_at ?? '')); ?>
+                                    <?php else: ?>
+                                        No salió · <?php echo htmlspecialchars($fmtFecha($ultimo->created_at ?? '')); ?>
+                                    <?php endif; ?>
+                                </td>
                             </tr>
                         <?php endforeach; ?>
                     </tbody>
