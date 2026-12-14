@@ -2704,9 +2704,28 @@ TXT;
 
     private static function htmlCorreoPlano(string $texto): string {
         $safe = nl2br(htmlspecialchars($texto, ENT_QUOTES, 'UTF-8'), false);
-        return '<div style="font-family:Georgia,\'Times New Roman\',serif;font-size:16px;line-height:1.6;color:#1c1c1c;max-width:640px;">'
+        $sitio = htmlspecialchars(rtrim(URLROOT, '/'), ENT_QUOTES, 'UTF-8');
+        return '<!DOCTYPE html><html lang="es"><body style="margin:0;padding:0;background:#f1f5f9;">'
+            . '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f1f5f9;padding:24px 12px;">'
+            . '<tr><td align="center">'
+            . '<table role="presentation" width="640" cellpadding="0" cellspacing="0" style="max-width:640px;width:100%;background:#ffffff;border-radius:12px;overflow:hidden;">'
+            . '<tr><td style="background:#4f46e5;padding:20px 28px;">'
+            . '<div style="font-family:Arial,Helvetica,sans-serif;font-size:20px;font-weight:bold;color:#ffffff;">ConectaBarrio</div>'
+            . '<div style="font-family:Arial,Helvetica,sans-serif;font-size:13px;color:#e0e7ff;margin-top:4px;">Gestión comunitaria para organizaciones de Chile</div>'
+            . '</td></tr>'
+            . '<tr><td style="padding:28px 28px 8px;font-family:Georgia,Times New Roman,serif;font-size:16px;line-height:1.6;color:#1c1c1c;">'
             . $safe
-            . '</div>';
+            . '</td></tr>'
+            . '<tr><td style="padding:8px 28px 28px;">'
+            . '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#0f172a;border-radius:10px;">'
+            . '<tr><td style="padding:18px 20px;font-family:Arial,Helvetica,sans-serif;font-size:13px;line-height:1.55;color:#e2e8f0;">'
+            . '<strong style="color:#ffffff;">¿Su organización aún no usa ConectaBarrio?</strong><br>'
+            . 'Cuotas, asambleas, documentos y avisos a los socios, en un solo lugar.<br>'
+            . '<a href="' . $sitio . '" style="color:#c7d2fe;">conectabarrio.cl</a>'
+            . ' · WhatsApp <a href="https://wa.me/56950001071" style="color:#c7d2fe;">+56 9 5000 1071</a>'
+            . '</td></tr></table>'
+            . '</td></tr>'
+            . '</table></td></tr></table></body></html>';
     }
 
     /**

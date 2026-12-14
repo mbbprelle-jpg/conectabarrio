@@ -137,6 +137,9 @@ $fmtFecha = static function ($dt): string {
         <div class="form-group" style="margin:0;">
             <label class="form-label" for="cuerpo">Mensaje</label>
             <textarea class="form-control" id="cuerpo" name="cuerpo" rows="22" required style="font-family:Georgia,serif; line-height:1.45;"><?php echo htmlspecialchars($data['cuerpo'] ?? ''); ?></textarea>
+            <p style="margin:0.6rem 0 0; font-size:0.85rem; color:var(--text-muted);">
+                Al enviar, este texto queda dentro de un formato de ConectaBarrio: encabezado violeta y, al pie, una invitación a conocer la plataforma. No hace falta pegar ese marco en el mensaje.
+            </p>
         </div>
     </div>
 
