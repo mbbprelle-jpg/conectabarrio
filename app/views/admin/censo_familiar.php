@@ -107,6 +107,11 @@
                             ?>
                         </a>
                     <?php endif; ?>
+                    <?php if ($puedeGestionar): ?>
+                        <a href="<?php echo URLROOT; ?>/admin/censo_familiar_correo" class="btn btn-secondary btn-sm">
+                            Enviar correo
+                        </a>
+                    <?php endif; ?>
                     <a href="<?php echo URLROOT; ?>/admin/censo_familiar_export" class="btn btn-primary btn-sm">
                         Exportar reporte (Excel)
                     </a>

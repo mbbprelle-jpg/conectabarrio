@@ -345,6 +345,7 @@ class AuthContext {
             $methods[] = 'censo_familiar';
             $methods[] = 'censo_familiar_export';
             $methods[] = 'censo_familiar_fechas';
+            $methods[] = 'censo_familiar_correo';
         }
         if (self::canRegisterPayments()) {
             $methods = array_merge($methods, [

@@ -101,6 +101,7 @@ class AccesoLog extends Model {
             'admin/socios' => 'Gestión de Socios',
             'admin/censo_familiar' => 'Registro Navidad',
             'admin/censo_familiar_fechas' => 'Registro Navidad',
+            'admin/censo_familiar_correo' => 'Registro Navidad',
             'admin/mapa_socios' => 'Mapa comunitario',
             'admin/finanzas' => 'Movimientos',
             'admin/reporte_movimientos' => 'Reporte movimientos',

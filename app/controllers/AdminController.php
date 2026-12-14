@@ -2470,6 +2470,200 @@ class AdminController extends Controller {
     }
 
     /**
+     * Aviso por correo a quienes respondieron el censo y tienen correo en la ficha (mismo RUT).
+     * La prueba va solo a la dirección indicada. El envío real va en copia oculta.
+     */
+    public function censo_familiar_correo() {
+        require_once APPROOT . '/core/AuthContext.php';
+        require_once APPROOT . '/core/Mailer.php';
+        AuthContext::refreshMembershipSession();
+        if (!AuthContext::canManageCensoFamiliar()) {
+            $_SESSION['error_msg'] = 'No tiene permisos para enviar avisos del registro de Navidad.';
+            $this->redirect('/admin/censo_familiar');
+            return;
+        }
+
+        $censoModel = $this->model('CensoFamiliar');
+        if (!$censoModel->hasTables()) {
+            $_SESSION['error_msg'] = 'El registro familiar aún no está habilitado en la base de datos.';
+            $this->redirect('/admin/censo_familiar');
+            return;
+        }
+
+        $juntaId = $this->juntaIdCensoVisible($censoModel);
+        $junta = $this->juntaModel->getJuntaById($juntaId);
+        $filas = $censoModel->listDestinatariosCorreo($juntaId);
+        $porId = [];
+        foreach ($filas as $fila) {
+            $porId[(int)$fila->id] = $fila;
+        }
+
+        $asunto = trim((string)($_SESSION['censo_correo_asunto'] ?? ''));
+        $cuerpo = (string)($_SESSION['censo_correo_cuerpo'] ?? '');
+        if ($asunto === '' || trim($cuerpo) === '') {
+            $asunto = self::asuntoCorreoNavidadDefault();
+            $cuerpo = self::cuerpoCorreoNavidadDefault();
+        }
+
+        if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
+            $this->verifyCsrfToken($_POST['csrf_token'] ?? '');
+            $accion = (string)($_POST['accion'] ?? '');
+            $asunto = trim((string)($_POST['asunto'] ?? ''));
+            $cuerpo = trim((string)($_POST['cuerpo'] ?? ''));
+            $_SESSION['censo_correo_asunto'] = $asunto;
+            $_SESSION['censo_correo_cuerpo'] = $cuerpo;
+
+            if ($asunto === '' || $cuerpo === '') {
+                $_SESSION['error_msg'] = 'Escriba el asunto y el mensaje.';
+                $this->redirect('/admin/censo_familiar_correo');
+                return;
+            }
+            if (mb_strlen($asunto) > 180) {
+                $_SESSION['error_msg'] = 'El asunto no puede superar 180 caracteres.';
+                $this->redirect('/admin/censo_familiar_correo');
+                return;
+            }
+            if (!Mailer::isConfigured()) {
+                $_SESSION['error_msg'] = 'El servidor no tiene correo configurado (SMTP). El aviso no se envió.';
+                $this->redirect('/admin/censo_familiar_correo');
+                return;
+            }
+
+            $html = self::htmlCorreoPlano($cuerpo);
+
+            if ($accion === 'prueba') {
+                $para = trim((string)($_POST['prueba_para'] ?? ''));
+                if (!filter_var($para, FILTER_VALIDATE_EMAIL)) {
+                    $_SESSION['error_msg'] = 'Escriba un correo válido para la prueba.';
+                    $this->redirect('/admin/censo_familiar_correo');
+                    return;
+                }
+                $envio = Mailer::send($para, $asunto, $html);
+                if (!empty($envio['ok'])) {
+                    $_SESSION['success_msg'] = 'Correo de prueba enviado a ' . $para . '. Los inscritos no recibieron este mensaje.';
+                } else {
+                    $_SESSION['error_msg'] = 'No se pudo enviar la prueba: ' . ($envio['error'] ?? 'error SMTP');
+                }
+                $this->redirect('/admin/censo_familiar_correo');
+                return;
+            }
+
+            if ($accion !== 'enviar') {
+                $_SESSION['error_msg'] = 'Acción no reconocida.';
+                $this->redirect('/admin/censo_familiar_correo');
+                return;
+            }
+
+            $ids = $_POST['ids'] ?? [];
+            if (!is_array($ids)) {
+                $ids = [];
+            }
+            $correos = [];
+            $personas = 0;
+            foreach ($ids as $id) {
+                $id = (int)$id;
+                if (!isset($porId[$id])) {
+                    continue;
+                }
+                $email = trim((string)($porId[$id]->email ?? ''));
+                if (!filter_var($email, FILTER_VALIDATE_EMAIL)) {
+                    continue;
+                }
+                $personas++;
+                $correos[mb_strtolower($email, 'UTF-8')] = $email;
+            }
+            if ($correos === []) {
+                $_SESSION['error_msg'] = 'Seleccione al menos una persona con correo.';
+                $this->redirect('/admin/censo_familiar_correo');
+                return;
+            }
+
+            $envio = Mailer::sendOculto($asunto, $html, array_values($correos));
+            $enviados = (int)($envio['enviados'] ?? 0);
+            if ($enviados > 0) {
+                $_SESSION['success_msg'] = 'Aviso enviado a ' . $enviados . ' correo' . ($enviados === 1 ? '' : 's')
+                    . ' (' . $personas . ' persona' . ($personas === 1 ? '' : 's') . ' seleccionada' . ($personas === 1 ? '' : 's') . '). '
+                    . 'Cada destinatario recibe el mensaje sin ver a los demás.';
+                if (!empty($envio['error'])) {
+                    $_SESSION['success_msg'] .= ' Una parte no salió: ' . $envio['error'];
+                }
+            } else {
+                $_SESSION['error_msg'] = 'No se pudo enviar: ' . ($envio['error'] ?? 'error SMTP');
+            }
+            $this->redirect('/admin/censo_familiar_correo');
+            return;
+        }
+
+        $conCorreo = 0;
+        foreach ($filas as $fila) {
+            if (filter_var(trim((string)($fila->email ?? '')), FILTER_VALIDATE_EMAIL)) {
+                $conCorreo++;
+            }
+        }
+
+        $data = array_merge([
+            'junta' => $junta,
+            'filas' => $filas,
+            'total' => count($filas),
+            'con_correo' => $conCorreo,
+            'asunto' => $asunto,
+            'cuerpo' => $cuerpo,
+            'prueba_para' => (string)($_SESSION['user_email'] ?? ''),
+            'smtp_ok' => Mailer::isConfigured(),
+            'csrf_token' => $this->generateCsrfToken(),
+            'success' => $_SESSION['success_msg'] ?? '',
+            'error' => $_SESSION['error_msg'] ?? '',
+        ], $this->finanzasViewExtras());
+        unset($_SESSION['success_msg'], $_SESSION['error_msg']);
+        $this->view('admin/censo_familiar_correo', $data);
+    }
+
+    private static function asuntoCorreoNavidadDefault(): string {
+        return '🎄 Entrega de regalos de Navidad – Junta de Vecinos N.º 136 Valle de Peñaflor';
+    }
+
+    private static function cuerpoCorreoNavidadDefault(): string {
+        return <<<'TXT'
+Estimados vecinos y vecinas:
+
+Junto con saludar, la Junta de Vecinos N.º 136 Valle de Peñaflor tiene el agrado de informar que ya hemos recibido los regalos de Navidad entregados por la Ilustre Municipalidad de Peñaflor, destinados a los niños y niñas de nuestro sector.
+
+La entrega de los regalos se realizará de acuerdo con el siguiente detalle:
+
+📅 Día: Viernes 18 de diciembre
+🕕 Horario: Desde las 18:00 hasta las 20:00 horas.
+📍 Dirección: Alcalde José del Valle Norte N.º 631.
+
+Ante cualquier consulta o duda, pueden comunicarse con:
+
+Renzo Prelle
+Teléfono: +56 9 5000 1071
+
+🎄 Un saludo de Navidad para nuestras familias
+
+En esta Navidad, queremos hacer llegar a cada uno de ustedes nuestros más sinceros deseos de paz, amor y felicidad. Que el nacimiento del Niño Dios ilumine sus hogares, renueve la esperanza en sus corazones y nos recuerde la importancia de compartir, ayudar y vivir en unidad.
+
+Como comunidad, esperamos que esta Navidad sea una oportunidad para fortalecer nuestros lazos, disfrutar en familia y regalar sonrisas, especialmente a nuestros niños y niñas, quienes hacen de estas fechas un momento tan especial.
+
+¡Que Dios bendiga cada uno de sus hogares y que tengan una hermosa Navidad junto a sus seres queridos!
+
+Con cariño,
+
+Directiva
+Junta de Vecinos N.º 136 Valle de Peñaflor
+
+Este correo es de carácter informativo. Favor no responder a este mensaje.
+TXT;
+    }
+
+    private static function htmlCorreoPlano(string $texto): string {
+        $safe = nl2br(htmlspecialchars($texto, ENT_QUOTES, 'UTF-8'), false);
+        return '<div style="font-family:Georgia,\'Times New Roman\',serif;font-size:16px;line-height:1.6;color:#1c1c1c;max-width:640px;">'
+            . $safe
+            . '</div>';
+    }
+
+    /**
      * Completa o corrige la fecha de nacimiento de hijos y personas con discapacidad ya inscritos.
      */
     public function censo_familiar_fechas() {

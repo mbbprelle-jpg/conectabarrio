@@ -67,4 +67,74 @@ class Mailer
             return ['ok' => false, 'error' => $mail->ErrorInfo ?: $e->getMessage()];
         }
     }
+
+    /**
+     * Un solo envío: el destinatario visible es el remitente y el resto va en copia oculta.
+     *
+     * @param string[] $ocultos
+     * @return array{ok: bool, error?: string, enviados?: int}
+     */
+    public static function sendOculto(string $subject, string $htmlBody, array $ocultos): array
+    {
+        if (!self::isConfigured()) {
+            return ['ok' => false, 'error' => 'SMTP no configurado (SMTP_HOST, SMTP_USER, SMTP_PASS).'];
+        }
+        $destinos = [];
+        foreach ($ocultos as $correo) {
+            $correo = trim((string)$correo);
+            if ($correo !== '' && filter_var($correo, FILTER_VALIDATE_EMAIL)) {
+                $destinos[mb_strtolower($correo, 'UTF-8')] = $correo;
+            }
+        }
+        $destinos = array_values($destinos);
+        if ($destinos === []) {
+            return ['ok' => false, 'error' => 'No hay destinatarios válidos.'];
+        }
+
+        $enviados = 0;
+        $ultimoError = '';
+        foreach (array_chunk($destinos, 40) as $grupo) {
+            $mail = new PHPMailer(true);
+            try {
+                $mail->isSMTP();
+                $mail->Host = SMTP_HOST;
+                $mail->Port = SMTP_PORT;
+                $mail->SMTPAuth = true;
+                $mail->Username = SMTP_USER;
+                $mail->Password = SMTP_PASS;
+                $mail->CharSet = PHPMailer::CHARSET_UTF8;
+                if (SMTP_ENCRYPTION === 'ssl') {
+                    $mail->SMTPSecure = PHPMailer::ENCRYPTION_SMTPS;
+                } elseif (SMTP_ENCRYPTION === 'tls') {
+                    $mail->SMTPSecure = PHPMailer::ENCRYPTION_STARTTLS;
+                } else {
+                    $mail->SMTPAutoTLS = false;
+                    $mail->SMTPSecure = false;
+                }
+                $mail->setFrom(SMTP_FROM_EMAIL, SMTP_FROM_NAME);
+                $mail->addAddress(SMTP_FROM_EMAIL, SMTP_FROM_NAME);
+                foreach ($grupo as $correo) {
+                    if (strcasecmp($correo, SMTP_FROM_EMAIL) !== 0) {
+                        $mail->addBCC($correo);
+                    }
+                }
+                $mail->isHTML(true);
+                $mail->Subject = $subject;
+                $mail->Body = $htmlBody;
+                $mail->AltBody = trim(html_entity_decode(strip_tags(str_replace(['<br>', '<br/>', '<br />'], "\n", $htmlBody)), ENT_QUOTES, 'UTF-8'));
+                $mail->send();
+                $enviados += count($grupo);
+            } catch (MailerException $e) {
+                $ultimoError = $mail->ErrorInfo ?: $e->getMessage();
+            }
+        }
+        if ($enviados === 0) {
+            return ['ok' => false, 'error' => $ultimoError !== '' ? $ultimoError : 'No se pudo enviar.'];
+        }
+        $out = ['ok' => true, 'enviados' => $enviados];
+        if ($ultimoError !== '') {
+            $out['error'] = $ultimoError;
+        }
+        return $out;
+    }
 }

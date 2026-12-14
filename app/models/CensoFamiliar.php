@@ -146,6 +146,31 @@ class CensoFamiliar extends Model {
         return ['ok' => true, 'id' => $registroId];
     }
 
+    /**
+     * Adultos del censo con el correo de la ficha que tenga el mismo RUT.
+     * El formulario público no pidió correo.
+     *
+     * @return object[]
+     */
+    public function listDestinatariosCorreo(int $juntaId): array {
+        $this->db->query("SELECT r.id, r.nombre, r.rut, r.telefono,
+            (
+                SELECT u.email
+                FROM usuarios u
+                WHERE REPLACE(REPLACE(UPPER(u.rut), '.', ''), ' ', '') = REPLACE(REPLACE(UPPER(r.rut), '.', ''), ' ', '')
+                  AND u.email IS NOT NULL
+                  AND u.email <> ''
+                  AND u.email NOT LIKE '%@prevalidar.conectabarrio%'
+                ORDER BY u.id ASC
+                LIMIT 1
+            ) AS email
+            FROM censo_registros r
+            WHERE r.junta_id = :junta_id
+            ORDER BY r.nombre ASC, r.id ASC");
+        $this->db->bind(':junta_id', $juntaId);
+        return $this->db->resultSet();
+    }
+
     public function listByJunta(int $juntaId): array {
         $this->db->query("SELECT r.*, c.nombre AS calle_nombre
             FROM censo_registros r
