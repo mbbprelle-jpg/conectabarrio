@@ -2704,7 +2704,6 @@ TXT;
 
     private static function htmlCorreoPlano(string $texto): string {
         $safe = nl2br(htmlspecialchars($texto, ENT_QUOTES, 'UTF-8'), false);
-        $sitio = htmlspecialchars(rtrim(URLROOT, '/'), ENT_QUOTES, 'UTF-8');
         return '<!DOCTYPE html><html lang="es"><body style="margin:0;padding:0;background:#f1f5f9;">'
             . '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f1f5f9;padding:24px 12px;">'
             . '<tr><td align="center">'
@@ -2721,8 +2720,7 @@ TXT;
             . '<tr><td style="padding:18px 20px;font-family:Arial,Helvetica,sans-serif;font-size:13px;line-height:1.55;color:#e2e8f0;">'
             . '<strong style="color:#ffffff;">¿Su organización aún no usa ConectaBarrio?</strong><br>'
             . 'Cuotas, asambleas, documentos y avisos a los socios, en un solo lugar.<br>'
-            . '<a href="' . $sitio . '" style="color:#c7d2fe;">conectabarrio.cl</a>'
-            . ' · WhatsApp <a href="https://wa.me/56950001071" style="color:#c7d2fe;">+56 9 5000 1071</a>'
+            . 'Contáctanos a contacto@conectabarrio.cl.'
             . '</td></tr></table>'
             . '</td></tr>'
             . '</table></td></tr></table></body></html>';
