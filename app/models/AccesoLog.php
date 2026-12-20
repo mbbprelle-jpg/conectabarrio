@@ -116,6 +116,7 @@ class AccesoLog extends Model {
             'admin/documentacion_legal' => 'Doc. legal',
             'admin/votaciones' => 'Gestionar votaciones',
             'admin/votacion_ver' => 'Gestionar votaciones',
+            'admin/votacion_aviso' => 'Gestionar votaciones',
             'admin/votacion_votar' => 'Gestionar votaciones',
             'admin/asistencia' => 'Reuniones',
         ];

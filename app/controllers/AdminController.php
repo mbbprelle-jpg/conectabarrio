@@ -4648,6 +4648,207 @@ TXT;
             . '</td></tr></table></td></tr></table></body></html>';
     }
 
+    /**
+     * Aviso editable a quienes se inscribieron en una encuesta abierta.
+     * La prueba llega solo a la dirección indicada. El envío real va uno por persona.
+     */
+    public function votacion_aviso($id = 0) {
+        $this->requireManageVotaciones();
+        require_once APPROOT . '/core/Mailer.php';
+
+        $juntaId = (int)$_SESSION['user_junta_id'];
+        $id = (int)$id;
+        $v = $this->votacionModel->getByIdAndJunta($id, $juntaId);
+        if (!$v) {
+            $_SESSION['error_msg'] = 'Votación no encontrada.';
+            $this->redirect('/admin/votaciones');
+            return;
+        }
+        if (($v->participacion ?? '') !== 'abierta') {
+            $_SESSION['error_msg'] = 'El aviso a inscritos está disponible en las encuestas abiertas, donde cada persona deja su correo.';
+            $this->redirect('/admin/votacion_ver/' . $id);
+            return;
+        }
+
+        $participaciones = $this->votacionModel->listarParticipaciones($id);
+        $porId = [];
+        foreach ($participaciones as $p) {
+            $porId[(int)$p->id] = $p;
+        }
+
+        $borrador = $_SESSION['votacion_aviso'][$id] ?? [];
+        $asunto = trim((string)($borrador['asunto'] ?? ''));
+        $cuerpo = (string)($borrador['cuerpo'] ?? '');
+        if ($asunto === '' || trim($cuerpo) === '') {
+            $juntaNombre = (string)($_SESSION['user_junta_nombre'] ?? '');
+            $cartaPenaflor = !empty($v->inscribe_ninos)
+                && stripos($juntaNombre, '136') !== false
+                && (stripos($juntaNombre, 'Peñaflor') !== false || stripos($juntaNombre, 'Penaflor') !== false);
+            $asunto = $cartaPenaflor
+                ? ('Actividad navideña – ' . $juntaNombre)
+                : ('Aviso: ' . (string)$v->titulo);
+            $cuerpo = $cartaPenaflor ? self::cuerpoAvisoNinosDefault() : '';
+        }
+
+        if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
+            $accion = (string)($_POST['accion'] ?? '');
+            $asunto = trim((string)($_POST['asunto'] ?? ''));
+            $cuerpo = trim((string)($_POST['cuerpo'] ?? ''));
+            $_SESSION['votacion_aviso'][$id] = ['asunto' => $asunto, 'cuerpo' => $cuerpo];
+
+            if ($asunto === '' || $cuerpo === '') {
+                $_SESSION['error_msg'] = 'Escriba el asunto y el mensaje.';
+                $this->redirect('/admin/votacion_aviso/' . $id);
+                return;
+            }
+            if (mb_strlen($asunto) > 180) {
+                $_SESSION['error_msg'] = 'El asunto no puede superar 180 caracteres.';
+                $this->redirect('/admin/votacion_aviso/' . $id);
+                return;
+            }
+            if (!Mailer::isConfigured()) {
+                $_SESSION['error_msg'] = 'El servidor no tiene correo configurado. El aviso no se envió.';
+                $this->redirect('/admin/votacion_aviso/' . $id);
+                return;
+            }
+
+            if ($accion === 'prueba') {
+                $para = trim((string)($_POST['prueba_para'] ?? ''));
+                if (!filter_var($para, FILTER_VALIDATE_EMAIL)) {
+                    $_SESSION['error_msg'] = 'Escriba un correo válido para la prueba.';
+                    $this->redirect('/admin/votacion_aviso/' . $id);
+                    return;
+                }
+                $html = self::htmlCorreoPlano($cuerpo);
+                $html = str_replace(
+                    '<tr><td style="padding:28px 28px 8px;',
+                    '<tr><td style="padding:16px 28px 0;"><div style="padding:10px 12px;background:#fef3c7;border-radius:8px;color:#92400e;font-family:Arial,Helvetica,sans-serif;font-size:13px;">Este mensaje es una prueba. Los inscritos no lo recibieron. Así llega el aviso.</div></td></tr><tr><td style="padding:28px 28px 8px;',
+                    $html
+                );
+                $envio = Mailer::send($para, '[Prueba] ' . $asunto, $html);
+                if (!empty($envio['ok'])) {
+                    $_SESSION['success_msg'] = 'Prueba enviada solo a ' . $para . '. Revise la bandeja de entrada y, si no está, el correo no deseado.';
+                } else {
+                    $_SESSION['error_msg'] = 'No se pudo enviar la prueba: ' . ($envio['error'] ?? 'error de correo');
+                }
+                $this->redirect('/admin/votacion_aviso/' . $id);
+                return;
+            }
+
+            if ($accion !== 'enviar') {
+                $_SESSION['error_msg'] = 'Acción no reconocida.';
+                $this->redirect('/admin/votacion_aviso/' . $id);
+                return;
+            }
+
+            $ids = $_POST['ids'] ?? [];
+            if (!is_array($ids)) {
+                $ids = [];
+            }
+            $destinos = [];
+            foreach ($ids as $pid) {
+                $pid = (int)$pid;
+                if (!isset($porId[$pid])) {
+                    continue;
+                }
+                $email = strtolower(trim((string)($porId[$pid]->email ?? '')));
+                if (!filter_var($email, FILTER_VALIDATE_EMAIL)) {
+                    continue;
+                }
+                $destinos[$email] = (string)($porId[$pid]->nombre ?? '');
+            }
+            if ($destinos === []) {
+                $_SESSION['error_msg'] = 'Seleccione al menos una persona con correo.';
+                $this->redirect('/admin/votacion_aviso/' . $id);
+                return;
+            }
+
+            @set_time_limit(180);
+            $html = self::htmlCorreoPlano($cuerpo);
+            $enviados = 0;
+            $fallidos = [];
+            foreach ($destinos as $email => $nombre) {
+                $envio = Mailer::send($email, $asunto, $html);
+                if (!empty($envio['ok'])) {
+                    $enviados++;
+                } else {
+                    $fallidos[] = $email;
+                }
+            }
+            if ($enviados > 0) {
+                $_SESSION['success_msg'] = 'Aviso enviado a ' . $enviados . ' correo' . ($enviados === 1 ? '' : 's') . '. Cada persona recibe su propio mensaje y no ve a los demás.';
+                if ($fallidos !== []) {
+                    $_SESSION['success_msg'] .= ' No salió a: ' . implode(', ', $fallidos) . '.';
+                }
+            } else {
+                $_SESSION['error_msg'] = 'No se pudo enviar el aviso.' . ($fallidos !== [] ? ' Falló: ' . implode(', ', $fallidos) . '.' : '');
+            }
+            $this->redirect('/admin/votacion_aviso/' . $id);
+            return;
+        }
+
+        $conCorreo = 0;
+        foreach ($participaciones as $p) {
+            if (filter_var(trim((string)($p->email ?? '')), FILTER_VALIDATE_EMAIL)) {
+                $conCorreo++;
+            }
+        }
+
+        $data = [
+            'title' => 'Aviso a inscritos',
+            'header_title' => 'Aviso a inscritos',
+            'header_subtitle' => (string)$v->titulo,
+            'active_menu' => 'votaciones',
+            'votacion' => $v,
+            'participaciones' => $participaciones,
+            'con_correo' => $conCorreo,
+            'asunto' => $asunto,
+            'cuerpo' => $cuerpo,
+            'prueba_para' => (string)($_SESSION['user_email'] ?? ''),
+            'smtp_ok' => Mailer::isConfigured(),
+            'success' => $_SESSION['success_msg'] ?? '',
+            'error' => $_SESSION['error_msg'] ?? '',
+        ];
+        unset($_SESSION['success_msg'], $_SESSION['error_msg']);
+        $this->view('admin/votacion_aviso', $data);
+    }
+
+    private static function cuerpoAvisoNinosDefault(): string {
+        return <<<'TXT'
+🎄 ¡Hola, vecinas y vecinos! 🎅
+
+Queremos recordarles que este miércoles 23 de diciembre, a las 18:30 horas, nuestra Junta de Vecinos realizará una pequeña actividad navideña para los niños y niñas de nuestro sector.
+
+La idea es compartir un momento agradable, entretenido y lleno de alegría junto a nuestros pequeños, como una forma de celebrar estas fiestas de Navidad y despedir el año en comunidad. ❤️
+
+Para esta jornada tenemos contemplados:
+🎈 Juegos inflables.
+🍪 Colaciones para los niños.
+🎭 Un show especialmente preparado para ellos.
+
+Para poder llevar adelante esta actividad y cubrir parte de los gastos asociados, queremos invitarlos a colaborar con un aporte voluntario desde $2.000. Cualquier ayuda será bienvenida y nos permitirá hacer de esta jornada un momento especial para nuestros niños.
+
+Quienes puedan colaborar durante el día de hoy, se lo agradeceremos muchísimo. 🙌
+
+📌 Datos para aportes:
+
+- Nombre: Renzo Prelle Castro
+- RUT: 18.639.889-0
+- Banco: BancoEstado
+- Cuenta: CuentaRUT
+- N.º de cuenta: 18.639.889
+- Correo: jjvv136penaflor@gmail.com
+
+Desde ya, muchas gracias por su apoyo, colaboración y compromiso con nuestra comunidad. Entre todos podemos regalarles una linda tarde a nuestros niños. ❤️
+
+¡Los esperamos!
+
+Atentamente,
+Comité Organizador
+Junta de Vecinos N.º 136 Valle de Peñaflor.
+TXT;
+    }
+
     public function votacion_publicar() {
         $this->requireManageVotaciones();
         if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') {

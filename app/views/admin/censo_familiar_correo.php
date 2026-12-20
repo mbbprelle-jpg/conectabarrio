@@ -235,6 +235,66 @@ $fmtFecha = static function ($dt): string {
     </div>
 </form>
 
+<?php
+$avisosWhatsapp = [];
+foreach ($filas as $filaWa) {
+    $emailWa = trim((string)($filaWa->email ?? ''));
+    if (filter_var($emailWa, FILTER_VALIDATE_EMAIL)) {
+        continue;
+    }
+    $digitosWa = preg_replace('/\D+/', '', (string)($filaWa->telefono ?? ''));
+    if (strlen($digitosWa) === 11 && str_starts_with($digitosWa, '56')) {
+        $digitosWa = substr($digitosWa, 2);
+    }
+    if (!preg_match('/^9\d{8}$/', $digitosWa)) {
+        continue;
+    }
+    $avisosWhatsapp[] = $filaWa;
+    $filaWa->whatsapp = '56' . $digitosWa;
+}
+?>
+
+<div class="card card-primary" style="margin-top:1rem;" id="avisos-whatsapp">
+    <h3 style="font-family:var(--font-heading); font-size:1.05rem; margin:0 0 0.5rem;">Avisar por WhatsApp</h3>
+    <p style="margin:0 0 0.75rem; font-size:0.9rem; color:var(--text-muted);">
+        Quienes no tienen correo en la ficha se avisan desde su propio WhatsApp.
+        Cada botón abre un chat solo con esa persona y el mensaje de arriba ya escrito. Usted confirma el envío.
+        No ven a los demás.
+    </p>
+    <?php if ($avisosWhatsapp === []): ?>
+        <p style="margin:0; color:var(--text-muted);">No hay inscritos sin correo y con celular.</p>
+    <?php else: ?>
+        <div style="display:flex; flex-wrap:wrap; gap:0.5rem; margin-bottom:0.75rem;">
+            <button type="button" class="btn btn-primary btn-sm" id="btnWaSiguiente">Abrir el siguiente</button>
+            <span style="font-size:0.85rem; color:var(--text-muted);" id="resumenWhatsapp"></span>
+        </div>
+        <div style="max-height:420px; overflow:auto; border:1px solid var(--border-color); border-radius:8px;">
+            <table class="table" style="margin:0;">
+                <thead>
+                    <tr>
+                        <th>Nombre</th>
+                        <th>Teléfono</th>
+                        <th></th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <?php foreach ($avisosWhatsapp as $filaWa): ?>
+                        <tr data-wa="<?php echo htmlspecialchars((string)$filaWa->whatsapp); ?>">
+                            <td><?php echo htmlspecialchars((string)$filaWa->nombre); ?></td>
+                            <td>+<?php echo htmlspecialchars((string)$filaWa->whatsapp); ?></td>
+                            <td>
+                                <button type="button" class="btn btn-secondary btn-sm js-abrir-wa" data-wa="<?php echo htmlspecialchars((string)$filaWa->whatsapp); ?>">
+                                    Abrir WhatsApp
+                                </button>
+                            </td>
+                        </tr>
+                    <?php endforeach; ?>
+                </tbody>
+            </table>
+        </div>
+    <?php endif; ?>
+</div>
+
 <script>
 (function () {
     var checks = function () { return document.querySelectorAll('.chk-correo'); };
@@ -288,6 +348,67 @@ $fmtFecha = static function ($dt): string {
         }
     });
     pintar();
+
+    var claveWa = 'censo-wa-abiertos';
+    function leidosWa() {
+        try {
+            return JSON.parse(window.sessionStorage.getItem(claveWa) || '{}') || {};
+        } catch (e) {
+            return {};
+        }
+    }
+    function marcarWa(num) {
+        var mapa = leidosWa();
+        mapa[num] = 1;
+        window.sessionStorage.setItem(claveWa, JSON.stringify(mapa));
+        pintarWa();
+    }
+    function pintarWa() {
+        var mapa = leidosWa();
+        var filas = document.querySelectorAll('#avisos-whatsapp tbody tr');
+        var abiertos = 0;
+        filas.forEach(function (tr) {
+            var num = tr.getAttribute('data-wa') || '';
+            var ya = !!mapa[num];
+            if (ya) abiertos++;
+            tr.style.opacity = ya ? '0.55' : '';
+            var btn = tr.querySelector('.js-abrir-wa');
+            if (btn) btn.textContent = ya ? 'Abrir de nuevo' : 'Abrir WhatsApp';
+        });
+        var resumen = document.getElementById('resumenWhatsapp');
+        if (resumen) {
+            resumen.textContent = abiertos + ' abierto' + (abiertos === 1 ? '' : 's') + ' en esta visita, de ' + filas.length + '.';
+        }
+    }
+    function abrirWa(num) {
+        var texto = (document.getElementById('cuerpo')?.value || '').trim();
+        if (!texto) {
+            window.alert('Escriba el mensaje antes de abrir WhatsApp.');
+            return;
+        }
+        window.open('https://wa.me/' + num + '?text=' + encodeURIComponent(texto), '_blank', 'noopener');
+        marcarWa(num);
+    }
+    document.querySelectorAll('.js-abrir-wa').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+            abrirWa(this.getAttribute('data-wa') || '');
+        });
+    });
+    document.getElementById('btnWaSiguiente')?.addEventListener('click', function () {
+        var mapa = leidosWa();
+        var pendiente = null;
+        document.querySelectorAll('#avisos-whatsapp tbody tr').forEach(function (tr) {
+            if (pendiente) return;
+            var num = tr.getAttribute('data-wa') || '';
+            if (num && !mapa[num]) pendiente = num;
+        });
+        if (!pendiente) {
+            window.alert('Ya abrió el WhatsApp de todas las personas de la lista en esta visita.');
+            return;
+        }
+        abrirWa(pendiente);
+    });
+    pintarWa();
 })();
 </script>
 

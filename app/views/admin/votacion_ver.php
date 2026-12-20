@@ -106,9 +106,12 @@
             ?>
         </p>
     <?php endif; ?>
-    <?php if (!empty($v->inscribe_ninos)): ?>
-        <p style="margin:0 0 0.75rem;"><a class="btn btn-secondary btn-sm" href="<?php echo URLROOT; ?>/admin/votacion_ninos_exportar/<?php echo (int)$v->id; ?>">Excel de niños</a></p>
-    <?php endif; ?>
+    <p style="margin:0 0 0.75rem; display:flex; flex-wrap:wrap; gap:0.5rem;">
+        <a class="btn btn-primary btn-sm" href="<?php echo URLROOT; ?>/admin/votacion_aviso/<?php echo (int)$v->id; ?>">Enviar correo a los inscritos</a>
+        <?php if (!empty($v->inscribe_ninos)): ?>
+            <a class="btn btn-secondary btn-sm" href="<?php echo URLROOT; ?>/admin/votacion_ninos_exportar/<?php echo (int)$v->id; ?>">Excel de niños</a>
+        <?php endif; ?>
+    </p>
     <?php if (empty($participaciones)): ?>
         <p style="color:var(--text-muted);">Todavía no hay respuestas.</p>
     <?php else: ?>
