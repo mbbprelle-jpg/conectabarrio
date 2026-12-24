@@ -2090,13 +2090,37 @@ class AdminController extends Controller {
         $hanPagado = 0;
         $sinPago = 0;
 
-        foreach ($this->userModel->getMiembrosCuotaByJunta($juntaId) as $m) {
+        require_once APPROOT . '/models/CertificadoResidencia.php';
+        $callesPorId = [];
+        try {
+            $this->db->query('SELECT id, nombre FROM calles WHERE junta_id = :junta_id');
+            $this->db->bind(':junta_id', $juntaId);
+            foreach ($this->db->resultSet() as $calle) {
+                $callesPorId[(int)$calle->id] = trim((string)$calle->nombre);
+            }
+        } catch (Throwable $e) {
+            $callesPorId = [];
+        }
+        $miembros = $this->membresiaModel->overlayDomicilioOnUsers(
+            $this->userModel->getMiembrosCuotaByJunta($juntaId),
+            $juntaId
+        );
+
+        foreach ($miembros as $m) {
             $sid = (int)$m->id;
             $nombre = trim(implode(' ', array_filter([
                 $m->nombre ?? '',
                 $m->apellido_paterno ?? '',
                 $m->apellido_materno ?? '',
             ], static fn($p) => trim((string)$p) !== '')));
+            $calleNombre = trim((string)($m->calle_nombre ?? ''));
+            if ($calleNombre === '' && !empty($m->calle_id)) {
+                $calleNombre = $callesPorId[(int)$m->calle_id] ?? '';
+            }
+            $direccion = CertificadoResidencia::armarDireccion($calleNombre, (string)($m->numero_casa ?? ''));
+            if ($direccion === '') {
+                $direccion = trim((string)($m->direccion_texto ?? ''));
+            }
             $registros = $porSocio[$sid] ?? [];
             $pagados = 0;
             $eximidos = 0;
@@ -2134,6 +2158,7 @@ class AdminController extends Controller {
                     'id_socio' => (string)($m->id_socio ?? ''),
                     'rut' => (string)($m->rut ?? ''),
                     'nombre' => $nombre,
+                    'direccion' => $direccion,
                     'mes' => $mes,
                     'mes_nombre' => ($nombresMes[$nMes] ?? $mes) . ' ' . substr($mes, 0, 4),
                     'estado' => $estado,
@@ -2163,6 +2188,7 @@ class AdminController extends Controller {
                 'id_socio' => (string)($m->id_socio ?? ''),
                 'rut' => (string)($m->rut ?? ''),
                 'nombre' => $nombre,
+                'direccion' => $direccion,
                 'condicion' => $condicion,
                 'al_dia' => $estaAlDia ? 'SI' : 'NO',
                 'situacion' => $estaAlDia ? 'AL DÍA' : 'CON DEUDA',
@@ -2244,6 +2270,7 @@ class AdminController extends Controller {
             $cell('String', 'ID socio'),
             $cell('String', 'RUT'),
             $cell('String', 'Nombre completo'),
+            $cell('String', 'Dirección'),
             $cell('String', 'Condición'),
             $cell('String', 'Al día'),
             $cell('String', 'Situación'),
@@ -2261,6 +2288,7 @@ class AdminController extends Controller {
                 $cell('String', $r['id_socio']),
                 $cell('String', $r['rut']),
                 $cell('String', $r['nombre']),
+                $cell('String', $r['direccion']),
                 $cell('String', $r['condicion']),
                 $cell('String', $r['al_dia']),
                 $cell('String', $r['situacion']),
@@ -2280,6 +2308,7 @@ class AdminController extends Controller {
             $cell('String', 'ID socio'),
             $cell('String', 'RUT'),
             $cell('String', 'Nombre completo'),
+            $cell('String', 'Dirección'),
             $cell('String', 'Mes'),
             $cell('String', 'Período'),
             $cell('String', 'Estado'),
@@ -2291,6 +2320,7 @@ class AdminController extends Controller {
                 $cell('String', $d['id_socio']),
                 $cell('String', $d['rut']),
                 $cell('String', $d['nombre']),
+                $cell('String', $d['direccion']),
                 $cell('String', $d['mes']),
                 $cell('String', $d['mes_nombre']),
                 $cell('String', $d['estado']),
