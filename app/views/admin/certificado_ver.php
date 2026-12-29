@@ -3,12 +3,41 @@
 <?php if (!empty($data['success'])): ?><div class="alert alert-success"><span><?php echo htmlspecialchars($data['success']); ?></span></div><?php endif; ?>
 <?php if (!empty($data['error'])): ?><div class="alert alert-danger"><span><?php echo htmlspecialchars($data['error']); ?></span></div><?php endif; ?>
 
-<?php if ($c->estado !== 'pendiente'): ?>
+<?php if ($c->estado === 'emitido'): ?>
+<div class="card card-primary" style="max-width:640px;">
+    <h3 class="card-title">Editar certificado emitido</h3>
+    <p style="font-size:0.85rem;color:var(--text-muted);">Folio <?php echo (int)$c->correlativo; ?>. El folio y el pago ya registrado se mantienen. Si corrige un dato, guarde y vuelva a imprimir.</p>
+    <form method="POST" action="<?php echo URLROOT; ?>/admin/certificado_corregir">
+        <input type="hidden" name="id" value="<?php echo (int)$c->id; ?>">
+        <div class="form-group">
+            <label class="form-label">Nombre y apellidos</label>
+            <input type="text" name="beneficiario_nombre" class="form-control" required maxlength="200" value="<?php echo htmlspecialchars((string)$c->beneficiario_nombre); ?>">
+        </div>
+        <div class="form-group">
+            <label class="form-label">RUT</label>
+            <input type="text" name="beneficiario_rut" id="rutRevision" class="form-control" required maxlength="12" value="<?php echo htmlspecialchars((string)$c->beneficiario_rut); ?>">
+        </div>
+        <div class="form-group">
+            <label class="form-label">Dirección</label>
+            <input type="text" name="direccion" class="form-control" required maxlength="255" value="<?php echo htmlspecialchars((string)$c->direccion); ?>">
+        </div>
+        <div class="form-group">
+            <label class="form-label">Motivo</label>
+            <textarea name="motivo" class="form-control" rows="3" required maxlength="500"><?php echo htmlspecialchars((string)$c->motivo); ?></textarea>
+        </div>
+        <div class="form-group">
+            <label class="form-label">Fecha del certificado</label>
+            <input type="date" name="fecha_certificado" class="form-control" required max="<?php echo htmlspecialchars((string)$data['hoy']); ?>" value="<?php echo htmlspecialchars((string)($c->fecha_certificado ?: $data['hoy'])); ?>">
+        </div>
+        <p style="font-size:0.85rem;">Valor cobrado: <strong>$<?php echo number_format((int)$c->monto, 0, ',', '.'); ?></strong><?php echo $c->metodo_pago ? ' · ' . ($c->metodo_pago === 'transferencia' ? 'Transferencia' : 'Efectivo') : ''; ?></p>
+        <button type="submit" class="btn btn-primary">Guardar correcciones</button>
+        <a class="btn btn-secondary" href="<?php echo URLROOT; ?>/admin/certificado_imprimir/<?php echo (int)$c->id; ?>">Imprimir</a>
+        <a class="btn btn-secondary" href="<?php echo URLROOT; ?>/admin/certificados">Volver</a>
+    </form>
+</div>
+<?php elseif ($c->estado !== 'pendiente'): ?>
     <div class="card card-primary">
-        <p>Esta solicitud está <?php echo $c->estado === 'emitido' ? 'emitida con folio ' . (int)$c->correlativo : 'rechazada'; ?>.</p>
-        <?php if ($c->estado === 'emitido'): ?>
-            <a class="btn btn-primary" href="<?php echo URLROOT; ?>/admin/certificado_imprimir/<?php echo (int)$c->id; ?>">Imprimir</a>
-        <?php endif; ?>
+        <p>Esta solicitud está rechazada.</p>
         <a class="btn btn-secondary" href="<?php echo URLROOT; ?>/admin/certificados">Volver</a>
     </div>
 <?php else: ?>
@@ -79,6 +108,7 @@
         </div>
     </div>
 </div>
+<?php endif; ?>
 <script>
 (function () {
     var rut = document.getElementById('rutRevision');
@@ -90,6 +120,43 @@
     });
 })();
 </script>
-<?php endif; ?>
+<?php
+$historial = $data['historial'] ?? [];
+$acciones = [
+    'solicitud' => 'Solicitud',
+    'correccion' => 'Modificación',
+    'emision' => 'Emisión',
+    'rechazo' => 'Rechazo',
+];
+?>
+<div class="card card-primary" id="historial" style="margin-top:1rem;">
+    <h3 class="card-title">Historial</h3>
+    <p style="font-size:0.85rem;color:var(--text-muted);">Queda registrado cuándo se pidió, cuándo se emitió y cada cambio, con el dato anterior y el nuevo.</p>
+    <?php if ($historial === []): ?>
+        <p style="margin:0;color:var(--text-muted);">Todavía no hay movimientos en el historial.</p>
+    <?php else: ?>
+        <div class="table-responsive">
+            <table class="table">
+                <thead><tr><th>Cuándo</th><th>Qué pasó</th><th>Quién</th><th>Detalle</th></tr></thead>
+                <tbody>
+                <?php foreach ($historial as $h):
+                    $quien = trim(implode(' ', array_filter([
+                        (string)($h->nombre ?? ''),
+                        (string)($h->apellido_paterno ?? ''),
+                        (string)($h->apellido_materno ?? ''),
+                    ], static fn($p) => trim($p) !== '')));
+                ?>
+                    <tr>
+                        <td><?php echo date('d/m/Y H:i', strtotime((string)$h->created_at)); ?></td>
+                        <td><?php echo htmlspecialchars($acciones[$h->accion] ?? (string)$h->accion); ?></td>
+                        <td><?php echo htmlspecialchars($quien !== '' ? $quien : 'Sin usuario'); ?></td>
+                        <td style="white-space:pre-line;"><?php echo htmlspecialchars((string)$h->detalle); ?></td>
+                    </tr>
+                <?php endforeach; ?>
+                </tbody>
+            </table>
+        </div>
+    <?php endif; ?>
+</div>
 <p style="margin-top:1rem;"><a href="<?php echo URLROOT; ?>/admin/certificados">Volver al listado</a></p>
 <?php require_once APPROOT . '/views/layouts/footer.php'; ?>

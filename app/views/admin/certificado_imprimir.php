@@ -66,6 +66,7 @@ $cierraComuna = $comuna !== '' && mb_stripos($direccion, $comuna, 0, 'UTF-8') ==
     </article>
     <p class="cert-acciones">
         <button type="button" class="btn btn-primary" onclick="window.print()">Imprimir</button>
+        <a class="btn btn-secondary" href="<?php echo URLROOT; ?>/admin/certificado_ver/<?php echo (int)$c->id; ?>">Editar datos</a>
         <a class="btn btn-secondary" href="<?php echo URLROOT; ?>/admin/certificados">Volver</a>
     </p>
 </div>

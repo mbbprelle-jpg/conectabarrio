@@ -6827,12 +6827,18 @@ TXT;
             $this->redirect('/admin/certificados');
             return;
         }
+        $emitido = ($cert->estado ?? '') === 'emitido';
+        $rechazado = ($cert->estado ?? '') === 'rechazado';
+        $model->asegurarHistorialInicial($cert);
         $this->view('admin/certificado_ver', [
             'title' => 'Certificado de residencia',
-            'header_title' => 'Revisar certificado',
-            'header_subtitle' => 'Puede corregir los datos antes de imprimir',
+            'header_title' => $emitido ? 'Editar certificado' : ($rechazado ? 'Historial del certificado' : 'Revisar certificado'),
+            'header_subtitle' => $emitido
+                ? 'Corrija un dato equivocado. El folio se mantiene y después puede volver a imprimir.'
+                : ($rechazado ? 'Solicitud rechazada' : 'Puede corregir los datos antes de imprimir'),
             'active_menu' => 'certificados',
             'cert' => $cert,
+            'historial' => $model->listarLog((int)$cert->id, $juntaId),
             'hoy' => date('Y-m-d'),
             'success' => $_SESSION['success_msg'] ?? '',
             'error' => $_SESSION['error_msg'] ?? '',
@@ -6850,24 +6856,112 @@ TXT;
         $juntaId = (int)$_SESSION['user_junta_id'];
         $id = (int)($_POST['id'] ?? 0);
         $cert = $model->getByIdJunta($id, $juntaId);
-        if (!$cert || $cert->estado !== 'pendiente') {
+        $estado = (string)($cert->estado ?? '');
+        if (!$cert || !in_array($estado, ['pendiente', 'emitido'], true)) {
             $_SESSION['error_msg'] = 'Esta solicitud ya no se puede corregir.';
             $this->redirect('/admin/certificados');
             return;
         }
+        $model->asegurarHistorialInicial($cert);
         $nombre = trim((string)($_POST['beneficiario_nombre'] ?? ''));
         $rut = RutChile::normalize((string)($_POST['beneficiario_rut'] ?? ''));
         $direccion = trim((string)($_POST['direccion'] ?? ''));
         $motivo = trim((string)($_POST['motivo'] ?? ''));
-        $esSocio = (($_POST['tarifa'] ?? '') === 'socio');
         if ($nombre === '' || $rut === false || $direccion === '' || $motivo === '') {
             $_SESSION['error_msg'] = 'Complete nombre, un RUT válido, la dirección y el motivo.';
             $this->redirect('/admin/certificado_ver/' . $id);
             return;
         }
+        if ($estado === 'emitido') {
+            $fecha = trim((string)($_POST['fecha_certificado'] ?? ''));
+            if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $fecha) || $fecha > date('Y-m-d')) {
+                $_SESSION['error_msg'] = 'La fecha del certificado es hoy o una fecha anterior. No puede ser futura.';
+                $this->redirect('/admin/certificado_ver/' . $id);
+                return;
+            }
+            $cambios = $model->textoCambios($cert, [
+                'beneficiario_nombre' => $nombre,
+                'beneficiario_rut' => $rut,
+                'direccion' => $direccion,
+                'motivo' => $motivo,
+                'fecha_certificado' => $fecha,
+            ]);
+            if ($cambios === '') {
+                $_SESSION['success_msg'] = 'No había cambios que guardar.';
+                $this->redirect('/admin/certificado_ver/' . $id);
+                return;
+            }
+            if (!$model->corregirEmitido($id, $juntaId, $nombre, $rut, $direccion, $motivo, $fecha)) {
+                $_SESSION['error_msg'] = 'No se pudieron guardar los cambios.';
+                $this->redirect('/admin/certificado_ver/' . $id);
+                return;
+            }
+            $model->registrarLog($juntaId, $id, (int)$_SESSION['user_id'], 'correccion', "Corrección del folio " . (int)$cert->correlativo . ".\n" . $cambios);
+            $avisoCaja = $this->sincronizarMovimientoCertificado($juntaId, $cert, $nombre, $fecha);
+            $_SESSION['success_msg'] = 'Datos del folio ' . (int)$cert->correlativo . ' actualizados. Puede volver a imprimir el certificado.' . $avisoCaja;
+            $this->redirect('/admin/certificado_ver/' . $id);
+            return;
+        }
+        $esSocio = (($_POST['tarifa'] ?? '') === 'socio');
+        $monto = $model->montoPara($esSocio);
+        $cambios = $model->textoCambios($cert, [
+            'beneficiario_nombre' => $nombre,
+            'beneficiario_rut' => $rut,
+            'direccion' => $direccion,
+            'motivo' => $motivo,
+            'monto' => (string)$monto,
+        ]);
         $model->corregir($id, $juntaId, $nombre, $rut, $direccion, $motivo, $esSocio);
-        $_SESSION['success_msg'] = 'Datos actualizados. El valor quedó en $' . number_format($model->montoPara($esSocio), 0, ',', '.') . '.';
+        if ($cambios !== '') {
+            $model->registrarLog($juntaId, $id, (int)$_SESSION['user_id'], 'correccion', "Corrección antes de emitir.\n" . $cambios);
+        }
+        $_SESSION['success_msg'] = 'Datos actualizados. El valor quedó en $' . number_format($monto, 0, ',', '.') . '.';
         $this->redirect('/admin/certificado_ver/' . $id);
+    }
+
+    /** Actualiza el ingreso del certificado emitido para que el nombre y la fecha coincidan con la corrección. */
+    private function sincronizarMovimientoCertificado(int $juntaId, object $cert, string $nombre, string $fecha): string {
+        $folio = (int)($cert->correlativo ?? 0);
+        if ($folio <= 0) {
+            return '';
+        }
+        $this->db->query("SELECT id, fecha, tipo, categoria, monto, socio_id, mes_pagado
+            FROM transacciones
+            WHERE junta_id = :junta AND categoria = 'Certificado de residencia'
+            AND descripcion LIKE :pref
+            ORDER BY id ASC");
+        $this->db->bind(':junta', $juntaId);
+        $this->db->bind(':pref', 'Folio ' . $folio . ' · %');
+        $movimientos = $this->db->resultSet() ?: [];
+        if ($movimientos === []) {
+            return '';
+        }
+        $metodo = (($cert->metodo_pago ?? '') === 'transferencia') ? 'Transferencia' : 'Efectivo';
+        $descripcion = 'Folio ' . $folio . ' · ' . $nombre . ' · ' . $metodo;
+        $aviso = '';
+        foreach ($movimientos as $mov) {
+            $fechaMov = substr((string)$mov->fecha, 0, 10);
+            $fechaGuardar = $fechaMov;
+            if ($fecha !== $fechaMov) {
+                $mesAnterior = substr($fechaMov, 0, 7);
+                $mesNuevo = substr($fecha, 0, 7);
+                if ($this->cierreModel->checkCierreExist($juntaId, $mesAnterior) || $this->cierreModel->checkCierreExist($juntaId, $mesNuevo)) {
+                    $aviso = ' El movimiento de caja conserva su fecha porque ese mes ya está cerrado.';
+                } else {
+                    $fechaGuardar = $fecha;
+                }
+            }
+            $this->transaccionModel->updateTransaccion((int)$mov->id, $juntaId, [
+                'tipo' => $mov->tipo,
+                'categoria' => $mov->categoria,
+                'monto' => $mov->monto,
+                'descripcion' => $descripcion,
+                'fecha' => $fechaGuardar,
+                'socio_id' => $mov->socio_id,
+                'mes_pagado' => $mov->mes_pagado,
+            ]);
+        }
+        return $aviso;
     }
 
     public function certificado_rechazar() {
@@ -6877,8 +6971,13 @@ TXT;
             return;
         }
         $id = (int)($_POST['id'] ?? 0);
+        $juntaId = (int)$_SESSION['user_junta_id'];
+        $cert = $model->getByIdJunta($id, $juntaId);
+        if ($cert) {
+            $model->asegurarHistorialInicial($cert);
+        }
         $nota = trim((string)($_POST['motivo_rechazo'] ?? ''));
-        $model->rechazar($id, (int)$_SESSION['user_junta_id'], (int)$_SESSION['user_id'], mb_substr($nota, 0, 300));
+        $model->rechazar($id, $juntaId, (int)$_SESSION['user_id'], mb_substr($nota, 0, 300));
         $_SESSION['success_msg'] = 'Solicitud rechazada.';
         $this->redirect('/admin/certificados');
     }
@@ -6909,6 +7008,7 @@ TXT;
             $this->redirect('/admin/certificado_ver/' . $id);
             return;
         }
+        $model->asegurarHistorialInicial($cert);
         $folio = $model->emitir($id, $juntaId, (int)$_SESSION['user_id'], $fecha, $metodo);
         if ($folio <= 0) {
             $_SESSION['error_msg'] = 'No se pudo emitir el certificado.';

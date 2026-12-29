@@ -35,16 +35,20 @@
                     <td><?php echo $s->origen === 'publico' ? 'Enlace' : ($s->para === 'domicilio' ? 'Domicilio del socio' : 'Socio'); ?></td>
                     <td>$<?php echo number_format((int)$s->monto, 0, ',', '.'); ?><?php if ($s->metodo_pago): ?><br><span style="font-size:0.75rem;"><?php echo $s->metodo_pago === 'transferencia' ? 'Transferencia' : 'Efectivo'; ?></span><?php endif; ?></td>
                     <td>
-                        <?php if ($s->estado === 'emitido'): ?>Folio <?php echo (int)$s->correlativo; ?>
+                        <?php if ($s->estado === 'emitido'): ?>
+                            Folio <?php echo (int)$s->correlativo; ?>
+                            <?php if (!empty($s->emitido_at)): ?><br><span style="font-size:0.75rem;color:var(--text-muted);">Emitido <?php echo date('d/m/Y H:i', strtotime((string)$s->emitido_at)); ?></span><?php endif; ?>
                         <?php elseif ($s->estado === 'rechazado'): ?>Rechazado
                         <?php else: ?>Pendiente<?php endif; ?>
                     </td>
                     <td>
                         <?php if ($s->estado === 'emitido'): ?>
                             <a class="btn btn-secondary btn-sm" href="<?php echo URLROOT; ?>/admin/certificado_imprimir/<?php echo (int)$s->id; ?>">Imprimir</a>
+                            <a class="btn btn-primary btn-sm" href="<?php echo URLROOT; ?>/admin/certificado_ver/<?php echo (int)$s->id; ?>">Editar</a>
                         <?php elseif ($s->estado === 'pendiente'): ?>
                             <a class="btn btn-primary btn-sm" href="<?php echo URLROOT; ?>/admin/certificado_ver/<?php echo (int)$s->id; ?>">Revisar</a>
                         <?php endif; ?>
+                        <a class="btn btn-secondary btn-sm" href="<?php echo URLROOT; ?>/admin/certificado_ver/<?php echo (int)$s->id; ?>#historial">Historial</a>
                     </td>
                 </tr>
             <?php endforeach; ?>

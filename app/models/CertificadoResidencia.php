@@ -46,6 +46,7 @@ class CertificadoResidencia extends Model {
                 $this->db->exec('ALTER TABLE juntas_vecinos ADD COLUMN certificado_token VARCHAR(64) NULL');
             }
             $this->asegurarCargoPresidente();
+            $this->asegurarLog();
         } catch (Throwable $e) {
             self::$ready = false;
             return false;
@@ -149,7 +150,20 @@ class CertificadoResidencia extends Model {
         if (!$this->db->execute()) {
             return 0;
         }
-        return (int)$this->db->lastInsertId();
+        $id = (int)$this->db->lastInsertId();
+        if ($id > 0) {
+            $origen = ($data['origen'] ?? '') === 'publico' ? 'Solicitud por enlace' : 'Solicitud del socio';
+            $this->registrarLog(
+                (int)$data['junta_id'],
+                $id,
+                !empty($data['solicitante_usuario_id']) ? (int)$data['solicitante_usuario_id'] : null,
+                'solicitud',
+                $origen . '. ' . (string)$data['beneficiario_nombre'] . ', RUT ' . (string)$data['beneficiario_rut']
+                    . '. Dirección: ' . (string)$data['direccion'] . '. Motivo: ' . (string)$data['motivo']
+                    . '. Valor: $' . number_format((int)$data['monto'], 0, ',', '.') . '.'
+            );
+        }
+        return $id;
     }
 
     public function getByIdJunta(int $id, int $juntaId) {
@@ -202,6 +216,22 @@ class CertificadoResidencia extends Model {
         return $this->db->execute();
     }
 
+    /** Corrige los datos impresos de un certificado ya emitido. El folio no cambia. */
+    public function corregirEmitido(int $id, int $juntaId, string $nombre, string $rut, string $direccion, string $motivo, string $fecha): bool {
+        $this->db->query("UPDATE certificados_residencia
+            SET beneficiario_nombre = :nombre, beneficiario_rut = :rut, direccion = :direccion,
+                motivo = :motivo, fecha_certificado = :fecha
+            WHERE id = :id AND junta_id = :junta AND estado = 'emitido'");
+        $this->db->bind(':nombre', $nombre);
+        $this->db->bind(':rut', $rut);
+        $this->db->bind(':direccion', $direccion);
+        $this->db->bind(':motivo', $motivo);
+        $this->db->bind(':fecha', $fecha);
+        $this->db->bind(':id', $id);
+        $this->db->bind(':junta', $juntaId);
+        return $this->db->execute();
+    }
+
     public function rechazar(int $id, int $juntaId, int $revisorId, string $nota): bool {
         $this->db->query("UPDATE certificados_residencia
             SET estado = 'rechazado', motivo_rechazo = :nota, revisado_por = :revisor
@@ -210,7 +240,20 @@ class CertificadoResidencia extends Model {
         $this->db->bind(':revisor', $revisorId);
         $this->db->bind(':id', $id);
         $this->db->bind(':junta', $juntaId);
-        return $this->db->execute();
+        $ok = $this->db->execute();
+        if ($ok) {
+            $actual = $this->getByIdJunta($id, $juntaId);
+            if ($actual && ($actual->estado ?? '') === 'rechazado') {
+                $this->registrarLog(
+                    $juntaId,
+                    $id,
+                    $revisorId,
+                    'rechazo',
+                    $nota !== '' ? 'Solicitud rechazada. Nota: ' . $nota : 'Solicitud rechazada.'
+                );
+            }
+        }
+        return $ok;
     }
 
     /** Asigna el folio siguiente y marca el certificado como emitido. */
@@ -246,6 +289,14 @@ class CertificadoResidencia extends Model {
                 return 0;
             }
             $this->db->commit();
+            $this->registrarLog(
+                $juntaId,
+                $id,
+                $revisorId,
+                'emision',
+                'Emitido con folio ' . $folio . '. Fecha del certificado: ' . date('d/m/Y', strtotime($fecha))
+                    . '. Pago: ' . ($metodo === 'transferencia' ? 'transferencia' : 'efectivo') . '.'
+            );
             return $folio;
         } catch (Throwable $e) {
             $this->db->rollBack();
@@ -299,6 +350,142 @@ class CertificadoResidencia extends Model {
             $this->db->exec("ALTER TABLE usuario_membresias MODIFY cargo ENUM('PRESIDENTE','PRESIDENTA','SECRETARIO','SECRETARIA','TESORERO','TESORERA','DIRECTOR','DIRECTORA') NULL");
         } catch (Throwable $e) {
         }
+    }
+
+    private function asegurarLog(): void {
+        $this->db->exec("CREATE TABLE IF NOT EXISTS certificados_residencia_log (
+            id INT AUTO_INCREMENT PRIMARY KEY,
+            junta_id INT NOT NULL,
+            certificado_id INT NOT NULL,
+            usuario_id INT NULL,
+            accion VARCHAR(40) NOT NULL,
+            detalle TEXT NOT NULL,
+            created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            KEY idx_cert_log (certificado_id, id),
+            KEY idx_cert_log_junta (junta_id, created_at)
+        ) ENGINE=InnoDB");
+    }
+
+    public function registrarLog(int $juntaId, int $certificadoId, ?int $usuarioId, string $accion, string $detalle, ?string $cuando = null): void {
+        try {
+            $this->asegurarLog();
+            if ($cuando !== null && $cuando !== '') {
+                $this->db->query('INSERT INTO certificados_residencia_log
+                    (junta_id, certificado_id, usuario_id, accion, detalle, created_at)
+                    VALUES (:junta, :cert, :usuario, :accion, :detalle, :cuando)');
+                $this->db->bind(':cuando', $cuando);
+            } else {
+                $this->db->query('INSERT INTO certificados_residencia_log
+                    (junta_id, certificado_id, usuario_id, accion, detalle)
+                    VALUES (:junta, :cert, :usuario, :accion, :detalle)');
+            }
+            $this->db->bind(':junta', $juntaId);
+            $this->db->bind(':cert', $certificadoId);
+            $this->db->bind(':usuario', $usuarioId && $usuarioId > 0 ? $usuarioId : null);
+            $this->db->bind(':accion', mb_substr($accion, 0, 40));
+            $this->db->bind(':detalle', $detalle);
+            $this->db->execute();
+        } catch (Throwable $e) {
+            error_log('No se pudo registrar el historial del certificado: ' . $e->getMessage());
+        }
+    }
+
+    /** Completa el historial de certificados anteriores a este registro, con las fechas que ya estaban guardadas. */
+    public function asegurarHistorialInicial(object $cert): void {
+        $juntaId = (int)$cert->junta_id;
+        $id = (int)$cert->id;
+        try {
+            $this->asegurarLog();
+            $this->db->query('SELECT id FROM certificados_residencia_log WHERE certificado_id = :id AND junta_id = :junta LIMIT 1');
+            $this->db->bind(':id', $id);
+            $this->db->bind(':junta', $juntaId);
+            if ($this->db->single()) {
+                return;
+            }
+        } catch (Throwable $e) {
+            return;
+        }
+        $origen = (($cert->origen ?? '') === 'publico') ? 'Solicitud por enlace' : 'Solicitud del socio';
+        $this->registrarLog(
+            $juntaId,
+            $id,
+            !empty($cert->solicitante_usuario_id) ? (int)$cert->solicitante_usuario_id : null,
+            'solicitud',
+            $origen . '. ' . (string)$cert->beneficiario_nombre . ', RUT ' . (string)$cert->beneficiario_rut
+                . '. Dirección: ' . (string)$cert->direccion . '. Motivo: ' . (string)$cert->motivo
+                . '. Valor: $' . number_format((int)$cert->monto, 0, ',', '.') . '.',
+            (string)($cert->created_at ?? '')
+        );
+        if (($cert->estado ?? '') === 'emitido' && !empty($cert->emitido_at)) {
+            $fechaCert = !empty($cert->fecha_certificado) ? date('d/m/Y', strtotime((string)$cert->fecha_certificado)) : '';
+            $this->registrarLog(
+                $juntaId,
+                $id,
+                !empty($cert->revisado_por) ? (int)$cert->revisado_por : null,
+                'emision',
+                'Emitido con folio ' . (int)$cert->correlativo
+                    . ($fechaCert !== '' ? '. Fecha del certificado: ' . $fechaCert : '')
+                    . '. Pago: ' . ((($cert->metodo_pago ?? '') === 'transferencia') ? 'transferencia' : 'efectivo') . '.',
+                (string)$cert->emitido_at
+            );
+        } elseif (($cert->estado ?? '') === 'rechazado') {
+            $nota = trim((string)($cert->motivo_rechazo ?? ''));
+            $this->registrarLog(
+                $juntaId,
+                $id,
+                !empty($cert->revisado_por) ? (int)$cert->revisado_por : null,
+                'rechazo',
+                'Solicitud rechazada. La hora exacta del rechazo no quedó guardada antes de este historial.'
+                    . ($nota !== '' ? ' Nota: ' . $nota : '')
+            );
+        }
+    }
+
+    public function listarLog(int $certificadoId, int $juntaId): array {
+        try {
+            $this->asegurarLog();
+            $this->db->query('SELECT l.*, u.nombre, u.apellido_paterno, u.apellido_materno
+                FROM certificados_residencia_log l
+                LEFT JOIN usuarios u ON u.id = l.usuario_id
+                WHERE l.certificado_id = :id AND l.junta_id = :junta
+                ORDER BY l.created_at ASC, l.id ASC');
+            $this->db->bind(':id', $certificadoId);
+            $this->db->bind(':junta', $juntaId);
+            return $this->db->resultSet() ?: [];
+        } catch (Throwable $e) {
+            return [];
+        }
+    }
+
+    /** @param array<string, string> $despues */
+    public function textoCambios(object $antes, array $despues): string {
+        $campos = [
+            'beneficiario_nombre' => 'Nombre',
+            'beneficiario_rut' => 'RUT',
+            'direccion' => 'Dirección',
+            'motivo' => 'Motivo',
+            'fecha_certificado' => 'Fecha',
+            'monto' => 'Valor',
+        ];
+        $lineas = [];
+        foreach ($campos as $campo => $etiqueta) {
+            if (!array_key_exists($campo, $despues)) {
+                continue;
+            }
+            $viejo = trim((string)($antes->$campo ?? ''));
+            $nuevo = trim((string)$despues[$campo]);
+            if ($campo === 'fecha_certificado') {
+                $viejo = substr($viejo, 0, 10);
+            }
+            if ($campo === 'monto') {
+                $viejo = '$' . number_format((int)$viejo, 0, ',', '.');
+                $nuevo = '$' . number_format((int)$nuevo, 0, ',', '.');
+            }
+            if ($viejo !== $nuevo) {
+                $lineas[] = $etiqueta . ': «' . ($viejo !== '' ? $viejo : 'sin dato') . '» → «' . $nuevo . '»';
+            }
+        }
+        return implode("\n", $lineas);
     }
 
     public static function nombreCompleto(object $usuario): string {
