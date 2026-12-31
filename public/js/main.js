@@ -498,7 +498,72 @@ document.addEventListener('DOMContentLoaded', function() {
             '<svg class="icon-eye-off" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94"></path><path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19"></path><line x1="1" y1="1" x2="23" y2="23"></line></svg>' +
             '</button></div>';
         bindPasswordToggleButtons(loginPasswordMount);
+        bindLoginCapsLockWarning(loginPasswordMount);
     }
+
+    let capsLockActivo = false;
+
+    function avisoMayusculasHtml() {
+        return '<div class="caps-lock-warning" role="status" aria-live="polite" hidden>' +
+            '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" aria-hidden="true">' +
+            '<path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"></path>' +
+            '<line x1="12" y1="9" x2="12" y2="13"></line>' +
+            '<line x1="12" y1="17" x2="12.01" y2="17"></line>' +
+            '</svg>' +
+            '<span>Bloq Mayús está activado. La contraseña distingue mayúsculas y minúsculas.</span>' +
+            '</div>';
+    }
+
+    function actualizarAvisoMayusculas(input) {
+        if (!input) return;
+        const grupo = input.closest('.form-group') || input.parentElement;
+        if (!grupo) return;
+        let aviso = grupo.querySelector('.caps-lock-warning');
+        if (!aviso) {
+            const wrap = input.closest('.password-input-wrap');
+            (wrap || input).insertAdjacentHTML('afterend', avisoMayusculasHtml());
+            aviso = grupo.querySelector('.caps-lock-warning');
+        }
+        if (!aviso) return;
+        if (!aviso.id) {
+            aviso.id = 'capsLockWarning-' + (input.id || 'password');
+        }
+        const mostrar = document.activeElement === input && capsLockActivo;
+        aviso.hidden = !mostrar;
+        if (mostrar) {
+            input.setAttribute('aria-describedby', aviso.id);
+        } else if (input.getAttribute('aria-describedby') === aviso.id) {
+            input.removeAttribute('aria-describedby');
+        }
+    }
+
+    function refrescarAvisosMayusculas() {
+        document.querySelectorAll('.login-card input[name="password"]').forEach(actualizarAvisoMayusculas);
+    }
+
+    function leerBloqMayus(evento) {
+        if (evento && typeof evento.getModifierState === 'function') {
+            capsLockActivo = evento.getModifierState('CapsLock');
+        }
+        refrescarAvisosMayusculas();
+    }
+
+    function bindLoginCapsLockWarning(root) {
+        (root || document).querySelectorAll('.login-card input[name="password"]').forEach(function(input) {
+            if (input.dataset.boundCapsLock) return;
+            input.dataset.boundCapsLock = '1';
+            actualizarAvisoMayusculas(input);
+            input.addEventListener('focus', refrescarAvisosMayusculas);
+            input.addEventListener('blur', function() {
+                setTimeout(refrescarAvisosMayusculas, 0);
+            });
+            input.addEventListener('keydown', leerBloqMayus);
+            input.addEventListener('keyup', leerBloqMayus);
+        });
+    }
+
+    document.addEventListener('keydown', leerBloqMayus);
+    document.addEventListener('keyup', leerBloqMayus);
 
     function bindPasswordToggleButtons(root) {
         (root || document).querySelectorAll('.password-toggle-btn').forEach(function(btn) {
@@ -577,8 +642,11 @@ document.addEventListener('DOMContentLoaded', function() {
             authModalOverlay.removeAttribute('inert');
             authModalOverlay.setAttribute('aria-hidden', 'false');
             bindPasswordToggleButtons(loginPasswordMount);
+            bindLoginCapsLockWarning(loginPasswordMount);
         }
     }
+
+    bindLoginCapsLockWarning(document);
 
     // Teléfono Chile (+56 + 9 dígitos ingresados por el usuario)
     document.querySelectorAll('.cb-telefono-cl').forEach(function(input) {

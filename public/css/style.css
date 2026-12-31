@@ -850,6 +850,36 @@ input[type="month"].form-control::-webkit-calendar-picker-indicator:hover {
     display: block;
 }
 
+.caps-lock-warning {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.45rem;
+    margin-top: 0.45rem;
+    padding: 0.5rem 0.7rem;
+    border-radius: 8px;
+    border: 1px solid rgba(245, 158, 11, 0.45);
+    background: var(--warning-bg);
+    color: #fcd34d;
+    font-size: 0.78rem;
+    line-height: 1.4;
+}
+
+.caps-lock-warning[hidden] {
+    display: none;
+}
+
+.caps-lock-warning svg {
+    flex: 0 0 auto;
+    width: 16px;
+    height: 16px;
+    margin-top: 0.08rem;
+    stroke: currentColor;
+    fill: none;
+    stroke-width: 2;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+}
+
 .login-header {
     text-align: center;
     margin-bottom: 2rem;
